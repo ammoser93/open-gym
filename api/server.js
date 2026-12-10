@@ -1,5 +1,6 @@
 /* opengym-api — passkey (WebAuthn) auth + per-user state storage for openGym
    No framework, JSON-file storage, signed session cookies.               */
+import './paths.js';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -9,15 +10,16 @@ import {
   generateAuthenticationOptions, verifyAuthenticationResponse
 } from '@simplewebauthn/server';
 import webpush from 'web-push';
+import { DEFAULT_DATA_DIR, FRONTEND_DIST_DIR, MEDIA_DIR } from './paths.js';
 import * as coachConfig from './coach/config.js';
 import * as coachJobs from './coach/jobs.js';
 import { coachRoutes } from './coach/routes.js';
 import { startCadence } from './coach/cadence.js';
 
-const PORT = +(process.env.PORT || 3000);
-const DATA = process.env.DATA_DIR || '/data';
+const PORT = +(process.env.PORT || process.env.WEB_PORT || 8080);
+const DATA = process.env.DATA_DIR || DEFAULT_DATA_DIR;
 const RP_ID = process.env.RP_ID || 'localhost';
-const ORIGIN = process.env.ORIGIN || 'http://localhost:8080';
+const ORIGIN = process.env.ORIGIN || `http://localhost:${PORT}`;
 const RP_NAME = process.env.RP_NAME || 'openGym';
 // Admin dashboard (issue): admins are matched by uid; INVITE_ONLY gates new signups behind a
 // code the admin generates. Both default off so a fresh self-hosted instance stays open.
@@ -592,14 +594,100 @@ coachJobs.setProposalHook((uid, pending) => {
 });
 startCadence({ users: () => db.users, userNow });
 
+/* ---------- static frontend + media serving (single-process, no Nginx/Docker) ---------- */
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8'
+};
+const IMMUTABLE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.ico', '.svg', '.woff', '.woff2', '.webp', '.avif']);
+
+function sendFile(req, res, filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  const headers = {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Cache-Control': IMMUTABLE_EXTS.has(ext)
+      ? 'public, max-age=2592000, immutable'
+      : 'no-cache, must-revalidate'
+  };
+  const stat = fs.statSync(filePath);
+  headers['Content-Length'] = stat.size;
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') { res.end(); return; }
+  fs.createReadStream(filePath).pipe(res);
+}
+
+function resolveSafe(rootDir, relPath) {
+  const target = path.resolve(rootDir, '.' + relPath);
+  const rootPrefix = rootDir.endsWith(path.sep) ? rootDir : rootDir + path.sep;
+  if (target !== rootDir && !target.startsWith(rootPrefix)) return null;
+  return target;
+}
+
+function serveStatic(req, res, pathname) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return json(res, 404, { error: 'not found' });
+  }
+  let decoded;
+  try { decoded = decodeURIComponent(pathname); }
+  catch { return json(res, 400, { error: 'bad path' }); }
+
+  // Exercise media (/img/* and /gif/*) served from ./media when downloaded locally.
+  if (decoded.startsWith('/img/') || decoded.startsWith('/gif/')) {
+    const mediaTarget = resolveSafe(MEDIA_DIR, decoded);
+    if (mediaTarget && fs.existsSync(mediaTarget) && fs.statSync(mediaTarget).isFile()) {
+      return sendFile(req, res, mediaTarget);
+    }
+    res.writeHead(404);
+    res.end();
+    return;
+  }
+
+  // Built PWA frontend from ./frontend/dist
+  const distTarget = resolveSafe(FRONTEND_DIST_DIR, decoded === '/' ? '/index.html' : decoded);
+  if (distTarget && fs.existsSync(distTarget) && fs.statSync(distTarget).isFile()) {
+    return sendFile(req, res, distTarget);
+  }
+
+  // SPA fallback to index.html
+  const indexFile = path.join(FRONTEND_DIST_DIR, 'index.html');
+  if (fs.existsSync(indexFile)) {
+    return sendFile(req, res, indexFile);
+  }
+
+  json(res, 503, { error: 'frontend not built — run `npm run build` first' });
+}
+
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
-  const key = req.method + ' ' + url.pathname;
-  const handler = routes[key];
-  if (!handler) return json(res, 404, { error: 'not found' });
-  try { await handler(req, res); }
+  if (url.pathname.startsWith('/api/')) {
+    const key = req.method + ' ' + url.pathname;
+    const handler = routes[key];
+    if (!handler) return json(res, 404, { error: 'not found' });
+    try { await handler(req, res); }
+    catch (e) {
+      console.error(key, e);
+      if (!res.headersSent) json(res, 500, { error: 'server error' });
+    }
+    return;
+  }
+  try { serveStatic(req, res, url.pathname); }
   catch (e) {
-    console.error(key, e);
+    console.error(req.method, url.pathname, e);
     if (!res.headersSent) json(res, 500, { error: 'server error' });
   }
-}).listen(PORT, () => console.log(`gym-api on :${PORT} (rpID=${RP_ID}, origin=${ORIGIN})`));
+}).listen(PORT, () => console.log(`openGym running on http://localhost:${PORT} (data=${DATA}, rpID=${RP_ID})`));

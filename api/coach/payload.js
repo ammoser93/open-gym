@@ -14,8 +14,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { DEFAULT_DATA_DIR } from '../paths.js';
 
-const DATA = process.env.DATA_DIR || '/data';
+const DATA = process.env.DATA_DIR || DEFAULT_DATA_DIR;
 const require_ = createRequire(import.meta.url);
 const LIBRARY = require_('./library.json').exercises;
 const LIB_BY_ID = new Map(LIBRARY.map(e => [e.id, e]));

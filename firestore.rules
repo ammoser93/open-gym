@@ -1,0 +1,168 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structure
+// for the openGym personal gym & body-weight tracker PWA:
+//
+// Collection: users/{userId}/appState
+// Document ID: 'main' (strictly enforced — single state doc per user)
+// Access: Signed-in owner ONLY (get, create, update, delete). No list access.
+// Parent `users/{userId}` and all other paths are denied by default.
+// Fields (all required; no extraneous top-level keys allowed):
+//   - state: map (required, <= 64 top-level keys, MUST NOT contain 'active')
+//       Holds the openGym JSON state (routines, workouts, bodyweight,
+//       exWeights, week, dayPlan, customEx, reminder, preferences, _ts).
+//       In-progress workouts ('active') stay device-local and are rejected.
+//   - updatedAt: timestamp (required, MUST equal request.time)
+//       Server-authoritative timestamp enforcing serverTimestamp().
+//   - clientTs: number (int or float, required, >= 0 && <= 8640000000000000)
+//       Client epoch timestamp (ms) used for conflict/freshness resolution.
+//   - schemaVersion: int (required, immutable, MUST equal 1)
+//       Schema version identifier for forward-compatible migrations.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is authenticated via Firebase Auth
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the signed-in user owns the user-scoped path
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Validate that the document contains only the allowed top-level fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that all required top-level fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Strictly validate numeric values (int or float)
+    function isNumber(val) {
+      return val is int || val is float;
+    }
+
+    // Validate that a value is a list within a maximum size bound
+    function isValidList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    // Validate that an optional key in a map, if present, is a short string
+    function isOptionalShortString(mapData, key, maxLen) {
+      return !(key in mapData) ||
+             (mapData[key] is string && mapData[key].size() <= maxLen);
+    }
+
+    // Validate that an optional key in a map, if present and non-null, is a short string
+    function isOptionalNullableShortString(mapData, key, maxLen) {
+      return !(key in mapData) ||
+             mapData[key] == null ||
+             (mapData[key] is string && mapData[key].size() <= maxLen);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    // Validate the inner openGym `state` map:
+    // - Must be a map without the device-local 'active' workout key
+    // - Bounds top-level key count and known collection/preference sizes
+    //   to prevent schema corruption and resource exhaustion
+    function isValidStateMap(state) {
+      return state is map &&
+             !('active' in state) &&
+             state.size() <= 64 &&
+             isOptionalShortString(state, 'unit', 16) &&
+             isOptionalShortString(state, 'lang', 16) &&
+             isOptionalShortString(state, 'theme', 32) &&
+             isOptionalShortString(state, 'accent', 32) &&
+             isOptionalShortString(state, 'body', 32) &&
+             isOptionalShortString(state, 'gifSize', 32) &&
+             isOptionalNullableShortString(state, 'effort', 16) &&
+             (!('restSec' in state) || (isNumber(state.restSec) && state.restSec >= 0 && state.restSec <= 3600)) &&
+             (!('sound' in state) || state.sound is bool) &&
+             (!('keepAwake' in state) || state.keepAwake is bool) &&
+             (!('targetW' in state) || state.targetW == null || (isNumber(state.targetW) && state.targetW >= 0 && state.targetW <= 2000)) &&
+             (!('bodyweight' in state) || isValidList(state.bodyweight, 5000)) &&
+             (!('routines' in state) || isValidList(state.routines, 200)) &&
+             (!('workouts' in state) || isValidList(state.workouts, 5000)) &&
+             (!('customEx' in state) || isValidList(state.customEx, 500)) &&
+             (!('week' in state) || (state.week is map && state.week.size() <= 14)) &&
+             (!('dayPlan' in state) || (state.dayPlan is map && state.dayPlan.size() <= 1000)) &&
+             (!('exWeights' in state) || (state.exWeights is map && state.exWeights.size() <= 2000)) &&
+             (!('reminder' in state) || state.reminder == null || (state.reminder is map && state.reminder.size() <= 10)) &&
+             (!('_ts' in state) || (isNumber(state._ts) && state._ts >= 0 && state._ts <= 8640000000000000));
+    }
+
+    // Validate the top-level users/{userId}/appState/main document schema
+    function isValidAppState(data) {
+      let allowedKeys = ['state', 'updatedAt', 'clientTs', 'schemaVersion'];
+      return hasOnlyAllowedFields(allowedKeys) &&
+             hasRequiredFields(allowedKeys) &&
+             isValidStateMap(data.state) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time &&
+             isNumber(data.clientTs) &&
+             data.clientTs >= 0 &&
+             data.clientTs <= 8640000000000000 &&
+             data.schemaVersion is int &&
+             data.schemaVersion == 1;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Single user-owned app state document: users/{userId}/appState/main
+    match /users/{userId}/appState/{docId} {
+      // Only the signed-in owner may fetch their own 'main' state document
+      allow get: if isOwner(userId) && docId == 'main';
+
+      // Listing documents in appState is never needed and is explicitly denied
+      allow list: if false;
+
+      // Owner may create 'main' only with a strictly valid payload
+      allow create: if isOwner(userId) &&
+                       docId == 'main' &&
+                       isValidAppState(request.resource.data);
+
+      // Owner may update 'main' only if the resulting document remains valid
+      // and immutable fields (schemaVersion) remain unchanged
+      allow update: if isOwner(userId) &&
+                       docId == 'main' &&
+                       isValidAppState(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['schemaVersion']);
+
+      // Owner may delete their own 'main' state document
+      allow delete: if isOwner(userId) && docId == 'main';
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+    // Explicitly deny read/write access to all other documents and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

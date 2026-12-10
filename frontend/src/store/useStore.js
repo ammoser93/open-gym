@@ -4,6 +4,15 @@ import { localTZ } from '../lib/format.js'
 import { registerCustom } from '../lib/exercises.js'
 import { DEMO, DEMO_SEEDED } from '../lib/demo.js'
 import { MOBILE, nativeLoad, nativeSave, syncReminder } from '../lib/mobile.js'
+import {
+  LOCAL_ONLY,
+  FIREBASE_SYNC,
+  waitForInitialAuth,
+  pullFirebaseState,
+  pushFirebaseState,
+  subscribeFirebaseState,
+  signOutFirebase,
+} from '../lib/sync/index.js'
 
 const KEY = 'gym_state_v1'
 export const DEF = {
@@ -32,6 +41,28 @@ const hasData = st => !!((st.workouts || []).length || (st.routines || []).lengt
 export const useStore = create((set, get) => {
   let pushTm = null
   let saveTm = null
+  let unsubRemote = null
+
+  const stopRemoteListener = () => {
+    if (unsubRemote) {
+      try { unsubRemote() } catch { /* ignore */ }
+      unsubRemote = null
+    }
+  }
+
+  const applyRemoteState = (state) => {
+    if (!state) return false
+    const S = get().S
+    const dirty = localStorage.getItem('gym_dirty') === '1'
+    if (!hasData(S) || ((state._ts || 0) > (S._ts || 0) && !dirty)) {
+      const active = S.active
+      const next = Object.assign(clone(DEF), state)
+      if (active) next.active = active
+      persist(next, false)
+      return true
+    }
+    return false
+  }
 
   // Mobile build: mirror the state into a file in the app's data directory (survives WebView
   // storage eviction) and keep the native reminder schedule in step with the weekly plan.
@@ -107,14 +138,23 @@ export const useStore = create((set, get) => {
     },
 
     async pushState() {
-      if (!get().user) return
+      if (LOCAL_ONLY || !get().user) return
       clearTimeout(pushTm)
-      try { await api('/api/data', { method: 'PUT', body: JSON.stringify({ state: get().S }) }); localStorage.removeItem('gym_dirty') }
-      catch (e) { localStorage.setItem('gym_dirty', '1') }
+      try {
+        if (FIREBASE_SYNC) {
+          await pushFirebaseState(get().user.id, get().S)
+        } else {
+          await api('/api/data', { method: 'PUT', body: JSON.stringify({ state: get().S }) })
+        }
+        localStorage.removeItem('gym_dirty')
+      } catch (e) { localStorage.setItem('gym_dirty', '1') }
     },
     async pullState() {
+      if (LOCAL_ONLY || !get().user) return
       try {
-        const { state } = await api('/api/data')
+        const state = FIREBASE_SYNC
+          ? await pullFirebaseState(get().user.id)
+          : (await api('/api/data')).state
         const S = get().S
         const dirty = localStorage.getItem('gym_dirty') === '1'
         if (state && (!hasData(S) || ((state._ts || 0) >= (S._ts || 0) && !dirty))) {
@@ -126,8 +166,23 @@ export const useStore = create((set, get) => {
       } catch (e) { /* offline — keep local */ }
     },
 
+    async startFirebaseSync(u) {
+      if (!FIREBASE_SYNC || !u) return
+      stopRemoteListener()
+      get().setUser(u)
+      await get().pullState()
+      try {
+        unsubRemote = await subscribeFirebaseState(u.id, remote => applyRemoteState(remote))
+      } catch { /* offline — snapshot will resume next boot */ }
+    },
+
     async signOut() {
-      try { await get().pushState(); await api('/api/logout', { method: 'POST', body: '{}' }) } catch (e) { /* */ }
+      stopRemoteListener()
+      try {
+        await get().pushState()
+        if (FIREBASE_SYNC) await signOutFirebase()
+        else if (!LOCAL_ONLY) await api('/api/logout', { method: 'POST', body: '{}' })
+      } catch (e) { /* */ }
       clearLocalSession()
     },
 
@@ -174,6 +229,22 @@ export const useStore = create((set, get) => {
           await get().resetDemo()
         }
         get().setGuest(true)
+        set({ ready: true })
+        return
+      }
+      // Local-first PWA mode: all data stays on this device with zero backend calls.
+      if (LOCAL_ONLY) {
+        get().setGuest(true)
+        set({ ready: true })
+        return
+      }
+      // Firebase mode: restore Firebase Auth session, pull state, and listen for live updates.
+      if (FIREBASE_SYNC) {
+        try {
+          const u = await waitForInitialAuth()
+          if (u) await get().startFirebaseSync(u)
+          else get().setUser(null)
+        } catch { /* offline — keep cached session/local state */ }
         set({ ready: true })
         return
       }

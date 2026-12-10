@@ -4,6 +4,7 @@ import { webauthnOK, passkeyLogin, passkeyRegister, api, BIO } from '../lib/api.
 import { hasData } from '../store/useStore.js'
 import { t } from '../lib/i18n.js'
 import { DEMO, REPO } from '../lib/demo.js'
+import { FIREBASE_SYNC, signInWithGoogle } from '../lib/sync/index.js'
 import { useState, useRef, useEffect } from 'react'
 import Icon from '../components/Icon.jsx'
 import { Button } from '../components/ui.jsx'
@@ -43,10 +44,20 @@ function RegisterSheet({ close }) {
 }
 
 export default function Login() {
-  const { setUser, pullState, setGuest } = useStore()
+  const { setUser, pullState, setGuest, startFirebaseSync } = useStore()
   const signIn = async () => {
     try { const u = await passkeyLogin(); setUser(u); await pullState(); useUI.getState().toast(t('Welcome back, {0}', u.name)) }
     catch (e) { if (e.name !== 'NotAllowedError' && e.name !== 'AbortError') useUI.getState().toast(e.message || t('Sign-in failed')) }
+  }
+  const signInGoogle = async () => {
+    try {
+      const u = await signInWithGoogle()
+      if (!u) return // redirected in standalone PWA
+      await startFirebaseSync(u)
+      useUI.getState().toast(t('Welcome back, {0}', u.name))
+    } catch (e) {
+      if (e?.code !== 'auth/popup-closed-by-user') useUI.getState().toast(e.message || t('Sign-in failed'))
+    }
   }
   const head = <>
     <div style={{ fontSize: 54, display: 'flex', justifyContent: 'center', color: 'var(--acc)' }}><Icon name="dumbbell" /></div>
@@ -65,6 +76,19 @@ export default function Login() {
       </div>
       <div className="dim small" style={{ marginTop: 22, lineHeight: 1.6 }}>
         <a href={REPO} target="_blank" rel="noopener">{t('Self-host it in a minute →')}</a>
+      </div>
+    </div>
+  )
+
+  if (FIREBASE_SYNC) return (
+    <div className="narrow" style={wrap}>
+      {head}
+      <div className="muted" style={{ marginBottom: 34 }}>{t('Your workouts. Your weights. Your profile.')}</div>
+      <Button variant="primary" icon="person" onClick={signInGoogle}>Sign in with Google</Button>
+      <div style={{ height: 10 }} />
+      <Button variant="ghost" className="dim" onClick={() => setGuest(true)}>{t('Continue without account')}</Button>
+      <div className="dim small" style={{ marginTop: 26, lineHeight: 1.5 }}>
+        Sign in to sync your plan, workouts, and body weight across devices with Firebase.
       </div>
     </div>
   )

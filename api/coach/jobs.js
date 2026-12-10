@@ -21,9 +21,10 @@ import { adapterFor } from './adapters/index.js';
 import * as payloadLib from './payload.js';
 import { extractJSON, contractOK } from './parse.js';
 import { validatePlan, validateReview } from './validate.js';
+import { DEFAULT_DATA_DIR } from '../paths.js';
 import { canDropPrivileges, unprivilegedIds } from './adapters/spawn.js';
 
-const DATA = process.env.DATA_DIR || '/data';
+const DATA = process.env.DATA_DIR || DEFAULT_DATA_DIR;
 const COACH_DIR = path.join(DATA, 'coach');
 const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts');
 

@@ -29,11 +29,12 @@ export function registerCustom(list) {
 // Full searchable catalogue — customs first so your own exercises are easy to find.
 export const allExercises = st => [...(st.customEx || []), ...EXDB]
 
-// Media normally sits next to the app (img/ and gif/, mounted into the web container).
-// A build can point them somewhere else — the demo build pulls them off a CDN instead of
-// shipping ~140 MB of images into the deployment.
-const IMG_BASE = import.meta.env.VITE_IMG_BASE || 'img/'
-const GIF_BASE = import.meta.env.VITE_GIF_BASE || 'gif/'
+// Media defaults to the pinned jsDelivr CDN so the local-first PWA works immediately without
+// downloading ~140 MB of images/GIFs (and the service worker caches viewed media offline).
+// Override with VITE_IMG_BASE=img/ and VITE_GIF_BASE=gif/ if self-hosting via `npm run fetch:media`.
+const CDN_REF = 'hasaneyldrm/exercises-dataset@7455efae41b330c265e7cd4b78dfa848e7ce5ebd'
+const IMG_BASE = import.meta.env.VITE_IMG_BASE || `https://cdn.jsdelivr.net/gh/${CDN_REF}/images/`
+const GIF_BASE = import.meta.env.VITE_GIF_BASE || `https://cdn.jsdelivr.net/gh/${CDN_REF}/videos/`
 export const imgSrc = ex => IMG_BASE + ex.img
 export const gifSrc = ex => GIF_BASE + ex.gif
 

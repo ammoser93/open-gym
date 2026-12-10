@@ -83,25 +83,26 @@ as a home-screen app, passkey sign-in, offline support, sync across your phone a
 - 📦 **Yours to keep** — one-tap JSON export/import, guest mode, **no telemetry**
 - 📱 **Standalone Android app** — the whole tracker as a sideloadable APK: no account, no server, data on the phone, native workout reminders ([download](https://opengym.duarte-santos.ch))
 
-## Quick start (self-host)
+## Quick start (no Docker required)
 
-You need [Docker](https://docs.docker.com/get-docker/) with Compose.
+You only need **Node.js 22+**.
 
 ```bash
-git clone https://github.com/DuarteSantos8/openGym
-cd openGym
-cp .env.example .env
-docker compose pull   # grab prebuilt images (amd64 + arm64) — skip to build from source instead
-docker compose up -d
+npm run install:all
+npm run dev
 ```
 
-Open **http://localhost:8080**, tap **Create profile**, and you're in. First launch downloads
-the exercise media (~140 MB) once. Prefer building the images yourself instead of pulling from
-`ghcr.io`? Drop the `pull` step and run `docker compose up -d --build` — you don't need Node or
-a build step locally either way.
+Open **http://localhost:5173** — openGym launches immediately in **local-first PWA mode** (all data stays on your device, and exercise images/GIFs load from CDN and cache offline in the service worker).
 
-> Want it reachable from your phone over the internet with passkeys? You'll need an HTTPS
-> domain — a two-line change in `.env`. See **[docs/SELF_HOSTING.md](docs/SELF_HOSTING.md)**.
+To build and serve the app from a single local Node process (no Docker, no Nginx):
+
+```bash
+npm run start:server
+```
+
+Then open **http://localhost:8080**.
+
+> Want to install openGym as an HTTPS PWA on your phone or enable multi-device sync with Firebase Auth + Firestore? See **[docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md)**.
 
 ## Mobile app (no server at all)
 
@@ -113,49 +114,31 @@ mobile app is the install-and-done flavor.
 - **Android:** [**download the APK**](https://opengym.duarte-santos.ch) and sideload it —
   openGym is deliberately not on the Play Store. Or build it yourself: **[docs/MOBILE.md](docs/MOBILE.md)**.
 - **iPhone:** Apple doesn't allow installing apps outside the App Store, so there is no iOS
-  download. Self-host and add it to your home screen from Safari (it's a full PWA), or build
+  download. Host the PWA over HTTPS (e.g., Firebase Hosting) and add it to your home screen from Safari, or build
   the native app onto your own device from Xcode — see **[docs/MOBILE.md](docs/MOBILE.md)**.
 
 ## How it works
 
-```
-┌─────────────┐        ┌──────────────────────────────┐
-│  Your phone │──HTTPS─▶│  web  (nginx)                │
-│  / laptop   │        │   ├─ serves the built app    │
-└─────────────┘        │   └─ proxies /api ──────────┐│
-                       └──────────────────────────────┘│
-                                                        ▼
-                                        ┌──────────────────────────┐
-                                        │  api  (Node + WebAuthn)  │
-                                        │   └─ ./data (JSON files) │
-                                        └──────────────────────────┘
-```
-
-- **frontend/** — React + Vite (React Router + Zustand), built to static files **inside Docker**
-- **api/** — Node with no framework, one dependency (`@simplewebauthn/server`), storing everything as plain JSON files under `./data`
-- **web/** — a multi-stage image that builds the frontend and serves it with nginx, proxying `/api` to the backend so it's all on **one origin** (passkeys require this)
+- **frontend/** — React + Vite PWA (`local`, `firebase`, or `server` sync modes via `frontend/src/lib/sync/`)
+- **api/** — Single-process Node HTTP server (`node api/server.js`) that serves `frontend/dist`, optional local `./media`, and `/api/*` on one origin (only needed if you choose `VITE_SYNC_MODE=server`)
+- **firebase.json & firestore.rules** — Ready-to-deploy Firebase Hosting (HTTPS PWA) and Firestore security rules (`users/{uid}/appState/main`) for cross-device sync
 
 ## Your data
 
-Lives in `./data` on your host: `db.json` (profiles + public passkeys), `state-<user>.json`
-(each user's plan, workouts, body weight, settings), and `secret` (the session-cookie key).
-**Back up `./data` and you've backed up everything.** Passkey private keys never touch the
-server — they stay in your phone's secure hardware / your password manager.
+In the default **local-first PWA mode**, all data lives on your device (with one-tap JSON backup/export in Settings). When **Firebase sync** is enabled, your state syncs privately to your own `users/{uid}/appState/main` Firestore document while keeping in-progress workouts device-local. If you run the local Node server in `server` mode, data lives in `./data`.
 
 ## Configuration
 
-All via `.env` (see `.env.example`):
+All via root `.env` (see `.env.example`):
 
-| Variable      | What it is                                           | Default                 |
-|---------------|------------------------------------------------------|-------------------------|
-| `RP_ID`       | Hostname passkeys are bound to                       | `localhost`             |
-| `ORIGIN`      | Full URL the app is served from                      | `http://localhost:8080` |
-| `WEB_PORT`    | Host port for the web UI                             | `8080`                  |
-| `RP_NAME`     | Name shown in the passkey prompt                     | `openGym`               |
-| `ADMIN_UIDS`  | User ids that get the admin dashboard (comma-separated) | *(none)*             |
-| `INVITE_ONLY` | Require an invite code to create a profile           | *(off)*                 |
-
-Push notification keys are generated on first run and saved to `./data/vapid.json` — nothing to set.
+| Variable | What it is | Default |
+|---|---|---|
+| `VITE_SYNC_MODE` | `local`, `firebase`, or `server` | `firebase` if Firebase keys set, else `local` |
+| `VITE_FIREBASE_*` | Firebase Web App credentials for Auth + Firestore sync | *(unset)* |
+| `VITE_IMG_BASE` / `VITE_GIF_BASE` | Exercise media base URL (`img/` + `gif/` for local media via `npm run fetch:media`) | jsDelivr CDN |
+| `PORT` | Port for the single-process local Node server (`npm start`) | `8080` |
+| `DATA_DIR` | Data folder for local Node server mode | `./data` |
+| `RP_ID` / `ORIGIN` / `RP_NAME` | WebAuthn passkey settings (only for `server` mode) | `localhost` / `http://localhost:8080` / `openGym` |
 
 ## Roadmap
 

@@ -24,8 +24,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DEFAULT_DATA_DIR, DEFAULT_CREDENTIAL_DIR } from '../paths.js';
 
-const DATA = process.env.DATA_DIR || '/data';
+const DATA = process.env.DATA_DIR || DEFAULT_DATA_DIR;
 const FILE = path.join(DATA, 'coach.json');
 
 /* Where a provider runtime that manages its own credential cache is allowed to keep it.
@@ -37,7 +38,7 @@ const FILE = path.join(DATA, 'coach.json');
  *
  * So the runtime gets its own mount, and the backup instructions stay true rather than being
  * quietly wrong about what they capture. */
-export const CREDENTIAL_HOME = process.env.COACH_CREDENTIAL_DIR || '/coach-auth';
+export const CREDENTIAL_HOME = process.env.COACH_CREDENTIAL_DIR || DEFAULT_CREDENTIAL_DIR;
 export const COACH_DISABLED = /^(1|true|yes|on)$/i.test(process.env.COACH_DISABLED || '');
 
 // Providers this build can drive. `runtime` is what the adapter runs. Adding one is an adapter

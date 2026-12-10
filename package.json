@@ -1,0 +1,18 @@
+{
+  "name": "opengym",
+  "version": "1.2.4",
+  "private": true,
+  "type": "module",
+  "description": "Self-hosted / local-first PWA gym & body-weight tracker (no Docker required)",
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "install:all": "npm --prefix frontend install && npm --prefix api install --omit=optional",
+    "dev": "npm --prefix frontend run dev -- --host",
+    "preview": "npm --prefix frontend run preview -- --host",
+    "build": "npm --prefix frontend run build",
+    "start": "node api/server.js",
+    "start:server": "npm run build && node api/server.js",
+    "test": "npm --prefix frontend test && npm --prefix api test && node frontend/scripts/check-locales.mjs",
+    "fetch:media": "node scripts/fetch-media.mjs"
+  }
+}
