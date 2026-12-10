@@ -1,10 +1,9 @@
-# Publishes the browser-only demo to GitHub Pages: https://duartesantos8.github.io/openGym/
+# Publishes the local-first openGym PWA to GitHub Pages.
 #
-# Pages serves static files only, so this build has no backend — VITE_DEMO=1 makes the app
-# boot straight into guest mode with a seeded example history (see frontend/src/lib/demo.js).
-# The exercise images/GIFs (~140 MB) are never committed here; the demo build points at the
-# upstream dataset on jsDelivr instead, pinned to a commit so the CDN can cache it forever.
-name: Deploy demo to GitHub Pages
+# Pages serves static files over HTTPS so you can install openGym as a PWA on your phone.
+# All data stays local to each device by default (VITE_SYNC_MODE=local). Exercise images/GIFs
+# load from the pinned jsDelivr CDN and are cached offline by the service worker.
+name: Deploy PWA to GitHub Pages
 
 on:
   push:
@@ -41,7 +40,7 @@ jobs:
       - run: npm run build
         working-directory: frontend
         env:
-          VITE_DEMO: '1'
+          VITE_SYNC_MODE: 'local'
           VITE_IMG_BASE: ${{ env.DATASET }}/images/
           VITE_GIF_BASE: ${{ env.DATASET }}/videos/
       - uses: actions/configure-pages@v6
